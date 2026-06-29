@@ -1,0 +1,16 @@
+{
+  "name": "Inventarios Safari Indoor",
+  "short_name": "Inventarios",
+  "description": "Inventarios rápidos con escáner de código de barras",
+  "start_url": "./",
+  "display": "standalone",
+  "background_color": "#1B3A2D",
+  "theme_color": "#1B3A2D",
+  "orientation": "portrait-primary",
+  "lang": "es-MX",
+  "categories": ["productivity", "business"],
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable any" }
+  ]
+}
