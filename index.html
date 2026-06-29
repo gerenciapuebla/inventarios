@@ -738,46 +738,103 @@ function openCaptureScreen(inv) {
   go('capture');
 }
 
-function exitCapture() {
-  stopScanner();
+async function exitCapture() {
+  await stopScanner();
   go('home');
   loadInventories();
 }
 
 /* ── SCANNER ── */
+let _scanLoop   = null;   // rAF handle (BarcodeDetector)
+let _videoStream = null;  // MediaStream
+
 async function toggleScanner() {
-  if (App.scanActive) { stopScanner(); } else { await startScanner(); }
+  if (App.scanActive) { await stopScanner(); } else { await startScanner(); }
 }
 
 async function startScanner() {
-  const area = document.getElementById('scanner-area');
-  area.style.display = 'block';
+  document.getElementById('scanner-area').style.display = 'block';
   document.getElementById('btn-scan').textContent = '🛑';
   document.getElementById('scan-label').textContent = 'Iniciando cámara…';
-
-  App.scanner = new Html5Qrcode('reader');
   App.scanActive = true;
 
+  if ('BarcodeDetector' in window) {
+    await _startNative();
+  } else {
+    await _startFallback();
+  }
+}
+
+/* Método 1: BarcodeDetector API nativa (Chrome/Android) — más rápida y confiable */
+async function _startNative() {
+  const readerEl = document.getElementById('reader');
+  readerEl.innerHTML = '<video id="sv" autoplay playsinline muted style="width:100%;max-height:220px;object-fit:cover;display:block;background:#000"></video>';
+
+  try {
+    _videoStream = await navigator.mediaDevices.getUserMedia({
+      video: { facingMode: 'environment', width: { ideal: 1280 }, height: { ideal: 720 } }
+    });
+    const video = document.getElementById('sv');
+    video.srcObject = _videoStream;
+    await video.play();
+
+    const detector = new BarcodeDetector({
+      formats: ['ean_13','ean_8','code_128','code_39','upc_a','upc_e','qr_code','itf','codabar','code_93']
+    });
+
+    document.getElementById('scan-label').textContent = 'Apunta al código de barras';
+
+    const loop = async () => {
+      if (!App.scanActive) return;
+      try {
+        const found = await detector.detect(video);
+        if (found.length) onScanSuccess(found[0].rawValue);
+      } catch (_) {}
+      _scanLoop = requestAnimationFrame(loop);
+    };
+    _scanLoop = requestAnimationFrame(loop);
+
+  } catch (err) {
+    toast('Sin acceso a la cámara — revisa permisos', 'err');
+    await stopScanner();
+  }
+}
+
+/* Método 2: html5-qrcode (fallback para iOS/Safari) */
+async function _startFallback() {
+  const readerEl = document.getElementById('reader');
+  readerEl.innerHTML = ''; // limpiar residuos de sesiones anteriores
+
+  App.scanner = new Html5Qrcode('reader');
   try {
     await App.scanner.start(
       { facingMode: 'environment' },
-      { fps: 15, qrbox: { width: 290, height: 110 } },
+      { fps: 15, qrbox: { width: 280, height: 110 } },
       (code) => onScanSuccess(code),
       () => {}
     );
     document.getElementById('scan-label').textContent = 'Apunta al código de barras';
   } catch (err) {
-    toast('No se pudo iniciar la cámara', 'err');
-    stopScanner();
+    toast('Sin acceso a la cámara — revisa permisos', 'err');
+    await stopScanner();
   }
 }
 
-function stopScanner() {
-  if (App.scanner && App.scanActive) {
-    App.scanner.stop().catch(() => {});
+async function stopScanner() {
+  App.scanActive = false;
+
+  // Detener BarcodeDetector loop
+  if (_scanLoop) { cancelAnimationFrame(_scanLoop); _scanLoop = null; }
+  if (_videoStream) { _videoStream.getTracks().forEach(t => t.stop()); _videoStream = null; }
+
+  // Detener html5-qrcode
+  if (App.scanner) {
+    try { await App.scanner.stop(); } catch (_) {}
     App.scanner = null;
-    App.scanActive = false;
   }
+
+  // Limpiar DOM completamente para evitar conflictos al reiniciar
+  document.getElementById('reader').innerHTML = '';
   document.getElementById('scanner-area').style.display = 'none';
   document.getElementById('btn-scan').textContent = '📷';
 }
@@ -904,7 +961,7 @@ async function closeInvConfirm() {
   if (!confirm(`¿Cerrar "${App.current.nombre}"?\n\nYa no se podrán agregar ítems.`)) return;
   try {
     await api({ action: 'closeInventory', invId: App.current.id });
-    stopScanner();
+    await stopScanner();
     App.current.estado = 'cerrado';
     toast('Inventario cerrado ✅', 'ok');
     setTimeout(() => { go('home'); loadInventories(); }, 800);
